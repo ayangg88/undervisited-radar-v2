@@ -1,4 +1,25 @@
-"""Undervisited Radar v2: robust growth, calibrated trees, and adaptive lists."""
+"""Rank games below 25,000 visits by their chance of reaching 100,000 in 30 days.
+
+The target is the checker's rank-weighted credit: a correct pick at rank i earns
+1 / log2(i + 1), and total credit is divided by the sum of those weights through
+max(number of picks, min(number of actual breakouts, 10)). Empty predictions earn
+full credit only when there are no breakouts. This favors short lists in quiet
+weeks, full lists in viral weeks, and abstention in no-breakout weeks.
+
+Three bootstrap ensembles of shallow Newton-boosted trees estimate breakout
+probabilities; their averaged predictions receive out-of-bag (OOB) log-odds
+calibration. An expected-checker-score rule chooses up to four quiet-week or
+eight normal-week picks, while viral weeks fill the list up to ten eligible
+games. The expectation uses each week kind's prior on the breakout count.
+
+Week kind comes from median platform drift among established games and among
+all games. Features combine robust log growth, traffic headroom relative to the
+daily rate required to reach the target, favorites share, session length,
+launch age, traffic spikes, consistency, acceleration, and drift interactions.
+
+The deterministic, standard-library-only program reads JSON snapshots from
+/input/<id>.in and writes JSON rankings to /output/<id>.out without network I/O.
+"""
 import json
 import math
 import pathlib
@@ -464,14 +485,18 @@ def ranked_games(snapshot):
         eligible = [game for game in games if game['visits'] < 25000]
         if not eligible:
             return []
+        # Match platform conditions to a learned kind; a lone candidate uses normal.
         kind = min(range(4), key=lambda k: sum(
             (drift[j] - CENTERS[k][j]) ** 2 for j in range(2)
         )) if len(eligible) > 1 else 2
+        # The no-breakout kind rewards an empty list rather than speculative picks.
         if kind == 0:
             return []
         scored = [(breakout_probability(features(game, drift)), index, game['id'])
                   for index, game in enumerate(eligible)]
+        # Put higher calibrated chances first; preserve input order for equal chances.
         scored.sort(key=lambda item: (-item[0], item[1]))
+        # Balance discounted credit against list length under this kind's count prior.
         count = pick_count([item[0] for item in scored], kind)
         return [item[2] for item in scored[:count]]
     except (KeyError, TypeError, ValueError, IndexError, OverflowError, ZeroDivisionError):
